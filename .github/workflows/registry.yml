@@ -239,8 +239,8 @@ jobs:
             --file "${DOCKERFILE_PATH}"
             --tag "${IMAGE_BASE}:${SHORT_SHA}"
             --tag "${IMAGE_BASE}:${OPER_TAG}"
-            --cache-from type=gha
-            --cache-to type=gha,mode=max
+            --cache-from type=registry,ref="${IMAGE_BASE}:buildcache"
+            --cache-to type=registry,ref="${IMAGE_BASE}:buildcache",mode=max
           )
 
           if [ -n "$RAW_BUILD_ARGS" ]; then
