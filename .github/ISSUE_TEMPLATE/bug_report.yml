@@ -40,4 +40,4 @@ body:
     id: environment
     attributes:
       label: Ambiente
-      placeholder: ex: Windows 11, Chrome 120, API v1.2.3
+      placeholder: "ex: Windows 11, Chrome 120, API v1.2.3"

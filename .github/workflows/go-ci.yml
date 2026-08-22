@@ -7,21 +7,25 @@ on:
         description: "Go version"
         required: false
         type: string
-        default: "1.23"
+        default: "1.26"
       install_libvips:
         description: "Whether to install libvips"
         required: false
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ inputs.go_version }}
           cache-dependency-path: '**/go.sum'
