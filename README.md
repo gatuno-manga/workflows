@@ -31,7 +31,7 @@ Como `registry.yml` faz build e push para o **GitHub Container Registry (`ghcr.i
 | Secret | Obrigatório | Padrão |
 | --- | --- | --- |
 | `REGISTRY_HOST` | sim | — |
-| `REGISTRY_PORT` | não | `5000` |
+| `REGISTRY_PORT` | não | `5000` (HTTP) ou `443` (HTTPS estrito sem `--insecure`) |
 | `REGISTRY_USERNAME` | não | login é pulado se ausente |
 | `REGISTRY_PASSWORD` | não | login é pulado se ausente |
 

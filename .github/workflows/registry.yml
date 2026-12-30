@@ -338,7 +338,17 @@ jobs:
             REGISTRY_PORT_CLEAN="5000"
           fi
 
-          IMAGE_BASE="${REGISTRY_HOST_CLEAN}:${REGISTRY_PORT_CLEAN}/${IMAGE_NAME}"
+          if [ "${REGISTRY_PORT_CLEAN}" = "443" ]; then
+            REGISTRY_REF="${REGISTRY_HOST_CLEAN}"
+            REGISTRY_URL="https://${REGISTRY_HOST_CLEAN}"
+            CRANE_FLAGS=()
+          else
+            REGISTRY_REF="${REGISTRY_HOST_CLEAN}:${REGISTRY_PORT_CLEAN}"
+            REGISTRY_URL="http://${REGISTRY_HOST_CLEAN}:${REGISTRY_PORT_CLEAN}"
+            CRANE_FLAGS=(--insecure)
+          fi
+
+          IMAGE_BASE="${REGISTRY_REF}/${IMAGE_NAME}"
 
           export DOCKER_CONFIG="${RUNNER_TEMP}/crane-auth"
           mkdir -p "${DOCKER_CONFIG}"
@@ -346,10 +356,10 @@ jobs:
 
           printf '%s' "${GHCR_TOKEN}" | crane auth login ghcr.io -u "${GHCR_USER}" --password-stdin
 
-          PRECHECK_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' "http://${REGISTRY_HOST_CLEAN}:${REGISTRY_PORT_CLEAN}/v2/" || true)"
-          echo "Registry endpoint precheck status: ${PRECHECK_STATUS}"
+          PRECHECK_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' "${REGISTRY_URL}/v2/" || true)"
+          echo "Registry endpoint precheck status: ${PRECHECK_STATUS} (${REGISTRY_URL}/v2/)"
           if [ "${PRECHECK_STATUS}" != "200" ] && [ "${PRECHECK_STATUS}" != "401" ]; then
-            echo "Registry endpoint is not reachable at http://${REGISTRY_HOST_CLEAN}:${REGISTRY_PORT_CLEAN}/v2/"
+            echo "Registry endpoint is not reachable at ${REGISTRY_URL}/v2/"
             exit 1
           fi
 
@@ -358,7 +368,7 @@ jobs:
             REGISTRY_USERNAME_CLEAN="$(sanitize_secret "${REGISTRY_USERNAME}")"
             REGISTRY_PASSWORD_CLEAN="$(sanitize_secret "${REGISTRY_PASSWORD}")"
 
-            AUTH_CHECK_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -u "${REGISTRY_USERNAME_CLEAN}:${REGISTRY_PASSWORD_CLEAN}" "http://${REGISTRY_HOST_CLEAN}:${REGISTRY_PORT_CLEAN}/v2/" || true)"
+            AUTH_CHECK_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -u "${REGISTRY_USERNAME_CLEAN}:${REGISTRY_PASSWORD_CLEAN}" "${REGISTRY_URL}/v2/" || true)"
             echo "Registry auth check status: ${AUTH_CHECK_STATUS}"
             if [ "${AUTH_CHECK_STATUS}" != "200" ]; then
               echo "Registry rejected configured credentials (status=${AUTH_CHECK_STATUS})."
@@ -367,7 +377,7 @@ jobs:
               exit 1
             fi
 
-            printf '%s' "${REGISTRY_PASSWORD_CLEAN}" | crane auth login --insecure "${REGISTRY_HOST_CLEAN}:${REGISTRY_PORT_CLEAN}" -u "${REGISTRY_USERNAME_CLEAN}" --password-stdin
+            printf '%s' "${REGISTRY_PASSWORD_CLEAN}" | crane auth login ${CRANE_FLAGS[@]+"${CRANE_FLAGS[@]}"} "${REGISTRY_REF}" -u "${REGISTRY_USERNAME_CLEAN}" --password-stdin
             CURL_AUTH=(-u "${REGISTRY_USERNAME_CLEAN}:${REGISTRY_PASSWORD_CLEAN}")
           else
             echo "Registry login skipped (username/password not configured)."
@@ -376,14 +386,14 @@ jobs:
           SOURCE_REF="${GHCR_IMAGE}@${IMAGE_DIGEST}"
           for tag in "${SHORT_SHA}" "${OPER_TAG}"; do
             echo "Syncing ${SOURCE_REF} -> ${IMAGE_BASE}:${tag}"
-            crane copy --insecure "${SOURCE_REF}" "${IMAGE_BASE}:${tag}"
+            crane copy ${CRANE_FLAGS[@]+"${CRANE_FLAGS[@]}"} "${SOURCE_REF}" "${IMAGE_BASE}:${tag}"
           done
 
           ACCEPT='application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json'
           for tag in "${SHORT_SHA}" "${OPER_TAG}"; do
             STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -I ${CURL_AUTH[@]+"${CURL_AUTH[@]}"} \
               -H "Accept: ${ACCEPT}" \
-              "http://${REGISTRY_HOST_CLEAN}:${REGISTRY_PORT_CLEAN}/v2/${IMAGE_NAME}/manifests/${tag}" || true)"
+              "${REGISTRY_URL}/v2/${IMAGE_NAME}/manifests/${tag}" || true)"
             if [ "${STATUS}" != "200" ]; then
               echo "Manifest not published for ${IMAGE_BASE}:${tag} (status=${STATUS})"
               exit 1
