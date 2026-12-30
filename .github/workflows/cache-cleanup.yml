@@ -1,0 +1,163 @@
+name: cache-cleanup
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "Cleanup mode: auto (pr on pull_request, prune on schedule/dispatch), pr, or prune"
+        required: false
+        type: string
+        default: "auto"
+      pr_number:
+        description: "Pull request number for pr mode (defaults to current PR number)"
+        required: false
+        type: string
+        default: ""
+      max_age_days:
+        description: "Delete caches not accessed for more than N days (prune mode)"
+        required: false
+        type: number
+        default: 3
+      max_total_mb:
+        description: "Maximum total cache size to keep in MiB (prune mode, safely below 10 GB limit)"
+        required: false
+        type: number
+        default: 6144
+      dry_run:
+        description: "Log caches that would be deleted without deleting them"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write # list and delete GitHub Actions caches
+
+    steps:
+      - name: Clean up GitHub Actions caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+          MAX_AGE_DAYS: ${{ inputs.max_age_days }}
+          MAX_TOTAL_MB: ${{ inputs.max_total_mb }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import subprocess
+          import sys
+
+          repo = os.environ["GH_REPO"]
+          event_name = os.environ["EVENT_NAME"]
+          mode = os.environ.get("INPUT_MODE", "auto").strip().lower()
+          pr_number = (os.environ.get("INPUT_PR_NUMBER") or os.environ.get("EVENT_PR_NUMBER") or "").strip()
+          max_age_days = float(os.environ.get("MAX_AGE_DAYS") or 3)
+          max_total_bytes = int(float(os.environ.get("MAX_TOTAL_MB") or 6144) * 1024 * 1024)
+          dry_run = os.environ.get("DRY_RUN", "false").strip().lower() == "true"
+
+          if mode == "auto":
+              mode = "pr" if event_name == "pull_request" else "prune"
+          if mode not in ("pr", "prune"):
+              sys.exit(f"Invalid mode: {mode!r} (expected auto, pr, or prune)")
+
+          def gh_json(endpoint: str):
+              res = subprocess.run(
+                  ["gh", "api", "--paginate", "--slurp", endpoint],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              pages = json.loads(res.stdout) if res.stdout.strip() else []
+              caches = []
+              for page in pages:
+                  caches.extend(page.get("actions_caches", []))
+              return caches
+
+          def delete_cache(cache: dict) -> bool:
+              cid = cache["id"]
+              key = cache.get("key", "")
+              size_mb = cache.get("size_in_bytes", 0) / 1048576
+              if dry_run:
+                  print(f"[dry-run] Would delete id={cid} ({size_mb:.1f} MiB) key={key}")
+                  return True
+              res = subprocess.run(
+                  ["gh", "api", "--method", "DELETE", f"repos/{repo}/actions/caches/{cid}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if res.returncode == 0:
+                  print(f"Deleted id={cid} ({size_mb:.1f} MiB) key={key}")
+                  return True
+              if "404" in res.stderr:
+                  print(f"Skipped id={cid} (already deleted)")
+                  return False
+              print(f"Warning: failed to delete id={cid}: {res.stderr.strip()}", file=sys.stderr)
+              return False
+
+          def parse_ts(value: str) -> datetime.datetime:
+              return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+          to_delete = []
+
+          if mode == "pr":
+              if not pr_number:
+                  print("No PR number available; skipping PR cache cleanup.")
+                  sys.exit(0)
+              ref = f"refs/pull/{pr_number}/merge"
+              caches = gh_json(f"repos/{repo}/actions/caches?ref={ref}&per_page=100")
+              print(f"Mode=pr | ref={ref} | found {len(caches)} cache(s)")
+              to_delete = caches
+              remaining_bytes = 0
+          else:
+              caches = gh_json(f"repos/{repo}/actions/caches?per_page=100")
+              total_before = sum(c.get("size_in_bytes", 0) for c in caches)
+              now = datetime.datetime.now(datetime.timezone.utc)
+              cutoff = now - datetime.timedelta(days=max_age_days)
+
+              print(
+                  f"Mode=prune | repo={repo} | found {len(caches)} cache(s), "
+                  f"{total_before / 1048576:.1f} MiB | limits: max_age={max_age_days}d, "
+                  f"max_total={max_total_bytes / 1048576:.0f} MiB"
+              )
+
+              kept = []
+              for cache in caches:
+                  last_access = parse_ts(cache.get("last_accessed_at") or cache["created_at"])
+                  if last_access < cutoff:
+                      to_delete.append(cache)
+                  else:
+                      kept.append(cache)
+
+              kept.sort(key=lambda c: parse_ts(c.get("last_accessed_at") or c["created_at"]))
+              remaining_bytes = sum(c.get("size_in_bytes", 0) for c in kept)
+
+              while kept and remaining_bytes > max_total_bytes:
+                  oldest = kept.pop(0)
+                  to_delete.append(oldest)
+                  remaining_bytes -= oldest.get("size_in_bytes", 0)
+
+          reclaimed = 0
+          deleted_count = 0
+          for cache in to_delete:
+              if delete_cache(cache):
+                  deleted_count += 1
+                  reclaimed += cache.get("size_in_bytes", 0)
+
+          print(
+              f"Summary: deleted={deleted_count}, reclaimed={reclaimed / 1048576:.1f} MiB"
+              + (f", remaining={remaining_bytes / 1048576:.1f} MiB" if mode == "prune" else "")
+          )
+          PY

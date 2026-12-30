@@ -8,6 +8,7 @@ Workflows reutilizáveis compartilhados pelos repositórios do sistema Gatuno.
 | `go-ci.yml` | build e testes de projetos Go |
 | `flutter-ci.yml` | analyze e testes de projetos Flutter |
 | `registry.yml` | build da imagem Docker no GitHub (`ghcr.io`) e sincronização para o registry interno |
+| `cache-cleanup.yml` | limpeza automática de caches do GitHub Actions (PRs fechados e teto por idade/tamanho) |
 
 ## Pré-requisitos
 
