@@ -7,9 +7,21 @@ Workflows reutilizáveis compartilhados pelos repositórios do sistema Gatuno.
 | `node-ci.yml` | lint, testes e build de projetos Node/Angular |
 | `go-ci.yml` | build e testes de projetos Go |
 | `flutter-ci.yml` | analyze e testes de projetos Flutter |
-| `registry.yml` | build da imagem Docker e publicação no registry interno |
+| `registry.yml` | build da imagem Docker no GitHub (`ghcr.io`) e sincronização para o registry interno |
 
 ## Pré-requisitos
+
+### Permissões no caller
+
+Como `registry.yml` faz build e push para o **GitHub Container Registry (`ghcr.io`)** antes de sincronizar para o registry interno, o job chamador deve conceder `packages: write`:
+
+```yaml
+  build-and-publish:
+    permissions:
+      contents: read
+      packages: write
+    uses: gatuno-manga/workflows/.github/workflows/registry.yml@main
+```
 
 ### Secrets
 
@@ -26,8 +38,7 @@ Defina-os como secrets de organização e chame o workflow com `secrets: inherit
 
 ### Runner
 
-As actions usadas rodam no runtime **Node 24**, que exige runner **≥ 2.327.1**. Os
-self-hosted runners que executam `registry.yml` precisam estar atualizados.
+O build pesado roda em `ubuntu-24.04` (GitHub-hosted). O self-hosted runner executa apenas o job leve `sync-to-registry`, que precisa ter `crane` (`google/go-containerregistry`) instalado no `PATH` e runner **≥ 2.327.1** (runtime Node 24).
 
 ## Uso
 
@@ -40,6 +51,9 @@ jobs:
 
   build-and-publish:
     needs: ci
+    permissions:
+      contents: read
+      packages: write
     uses: gatuno-manga/workflows/.github/workflows/registry.yml@main
     with:
       image_name: gatuno-exemplo
@@ -50,25 +64,14 @@ jobs:
 
 ## Notas operacionais
 
-### O builder buildx é persistente — não o destrua
+### Arquitetura híbrida (GHCR + Registry interno)
 
-`registry.yml` reaproveita um builder `docker-container` chamado `gatuno-ci-builder` entre
-execuções. Isso é intencional: destruí-lo apaga o volume de estado do BuildKit e, junto,
-todo o conteúdo dos `RUN --mount=type=cache` dos Dockerfiles (npm, apt, `/go/pkg/mod`,
-`/root/.cache/go-build`). Cache mounts [não são exportados][buildkit-2370] pelo
-`--cache-to type=registry`, então o builder local é o único lugar onde eles sobrevivem.
-
-O builder é recriado automaticamente se `REGISTRY_HOST`/`REGISTRY_PORT` mudarem. O BuildKit
-faz garbage collection do próprio cache por padrão; para limpeza manual no runner:
-
-```sh
-docker buildx prune --builder gatuno-ci-builder
-```
+1. `build-and-push-ghcr` (`ubuntu-24.04`): compila a imagem com Buildx + cache nativo do GitHub Actions (`type=gha`) e publica em `ghcr.io/<org>/<image_name>`.
+2. `sync-to-registry` (`self-hosted`): sem checkout nem build local, copia o digest imutável publicado no `ghcr.io` para o registry interno usando `crane copy --insecure` e valida os manifests publicados.
 
 ### Cache de build é por branch
 
-Cada branch grava em `<imagem>:buildcache-<branch>` e lê também de `buildcache-main`, para
-que branches novas partam do cache da `main` sem sobrescrevê-lo.
+Cada branch grava no cache do GitHub Actions com escopo `<imagem>-<branch>` e lê também de `<imagem>-main`, para que branches novas partam do cache da `main` sem sobrescrevê-lo. Builds de tags (`refs/tags/*`) não restauram cache.
 
 ### Nunca passe secrets em `build_args`
 
@@ -88,5 +91,3 @@ repositórios de uma vez, sem rollback. Recomenda-se migrar para uma tag móvel 
 As actions de terceiros (`subosito/flutter-action`, `browser-actions/setup-chrome`) usam tag
 de major, não SHA. O Dependabot (`.github/dependabot.yml`) acompanha as atualizações
 semanalmente.
-
-[buildkit-2370]: https://github.com/moby/buildkit/issues/2370
