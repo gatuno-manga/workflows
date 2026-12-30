@@ -192,6 +192,12 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # type=gha reads ACTIONS_RUNTIME_TOKEN and ACTIONS_RESULTS_URL, which the runner hides from
+      # `run:` steps. Without them buildx skips the cache silently.
+      - name: Expose GitHub Actions cache credentials to buildx
+        if: github.ref_type != 'tag'
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -233,7 +239,7 @@ jobs:
 
               if [[ "${line}" == *\\ ]]; then
                 echo "Invalid build_args line: ${line}"
-                echo "Shell continuation with '\\' is not supported. Use one option per line."
+                printf '%s\n' "Shell continuation with '\\' is not supported. Use one option per line."
                 exit 1
               fi
 
