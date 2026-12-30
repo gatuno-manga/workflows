@@ -89,6 +89,9 @@ Os workflows de CI têm `timeout-minutes: 30` fixo. `registry.yml` aceita o inpu
 Os callers hoje apontam para `@main`, o que significa que um commit aqui atinge todos os
 repositórios de uma vez, sem rollback. Recomenda-se migrar para uma tag móvel (`@v1`).
 
-As actions de terceiros (`subosito/flutter-action`, `browser-actions/setup-chrome`) usam tag
-de major, não SHA. O Dependabot (`.github/dependabot.yml`) acompanha as atualizações
-semanalmente.
+Antes de migrar `registry.yml`, libere a nova ref no runner group `self-hosted-registry`: ele só
+aceita `registry.yml@refs/heads/main`, e com outra ref o job `sync-to-registry` não recebe runner.
+
+Todas as actions são fixadas por SHA completo, com a versão em comentário. O Dependabot
+(`.github/dependabot.yml`) acompanha as atualizações semanalmente, e o `lint.yml` roda actionlint
+e zizmor em cada pull request.
